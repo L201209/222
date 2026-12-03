@@ -21,6 +21,9 @@ const TARGET = "st-chatu8";
 const SEL_PRESET = "#yusheid_novelai";
 const SEL_PROFILE = "#novelai_profile_id";
 const BTN_PROFILE_LOAD = "#novelai_profile_load";
+const BTN_QUOTA_QUERY = "#novelaiCheckQuotaBtn";
+const INPUT_QUOTA_API = "#novelaiApi";
+const QUOTA_QUERY_TIMEOUT = 45_000;
 
 // 原插件的设置字段
 const KEY_PRESETS = "yushe";
@@ -170,6 +173,172 @@ function watchPreset() {
     setTimeout(syncWindow, 400);
 }
 
+/* ---------------------------------------------------------------- 联动：NovelAI 额度查询 */
+
+let quotaState = { status: "idle", data: null, message: "" };
+
+function quotaText(selector) {
+    return document.querySelector(selector)?.textContent?.trim() || "";
+}
+
+/** 只读取原插件已经渲染的字段，不读取接口响应，也不接触 API Key。 */
+function readQuotaResult() {
+    const percentRaw = quotaText("#novelaiV5PercentNum");
+    const anlasRaw = quotaText("#novelaiAnlasTotal");
+    const tier = quotaText("#novelaiQuotaTierName");
+    const membershipStatus = quotaText("#novelaiQuotaStatusBadge");
+    const time = quotaText("#novelaiQuotaRefreshTime");
+    const refill = quotaText("#novelaiV5RefillInfo");
+    const fixed = quotaText("#novelaiAnlasFixed");
+    const purchased = quotaText("#novelaiAnlasPurchased");
+    const rawSignature = [percentRaw, anlasRaw, tier, membershipStatus, time, refill, fixed, purchased].join("\u0001");
+    const hasResult = [percentRaw, anlasRaw, tier, membershipStatus, time, refill, fixed, purchased]
+        .some((text) => text && text !== "--");
+    const percent = Number(percentRaw.replace(/[%\s,]/g, ""));
+    const anlas = Number(anlasRaw.replace(/[\s,]/g, ""));
+    const invalidToken = /undefined|NaN|Infinity/i.test([tier, time, refill, fixed, purchased].join(" "));
+    const valid = hasResult
+        && Number.isFinite(percent)
+        && Number.isFinite(anlas)
+        && anlas >= 0
+        && !!tier && tier !== "--"
+        && /有效|已过期/.test(membershipStatus)
+        && /\d{2}:\d{2}:\d{2}/.test(time)
+        && !invalidToken;
+    return {
+        valid,
+        hasResult,
+        rawSignature,
+        percent,
+        percentRaw,
+        anlas,
+        anlasRaw,
+        tier,
+        membershipStatus,
+        active: membershipStatus === "有效",
+        time,
+        refill,
+        fixed,
+        purchased,
+    };
+}
+
+/** 监听原插件弹出的查询结果 toast；只观察 DOM，不包装 fetch 或改写 toastr。 */
+function watchQuotaToasts(request) {
+    if (typeof globalThis.MutationObserver !== "function" || !document.body) return null;
+    const inspect = (node) => {
+        if (node.nodeType !== 1) return;
+        const toasts = new Set();
+        if (node.matches?.(".toast, .toast-error, .toast-success")) toasts.add(node);
+        const closest = node.closest?.(".toast, .toast-error, .toast-success");
+        if (closest) toasts.add(closest);
+        node.querySelectorAll?.(".toast, .toast-error, .toast-success").forEach((toast) => toasts.add(toast));
+        for (const toast of toasts) {
+            const text = (toast.querySelector?.(".toast-message")?.textContent || toast.textContent || "").trim();
+            if (text.includes("查询失败")) {
+                request.error = text.replace(/^查询失败\s*[:：]?\s*/, "");
+            } else if (text.includes("查询成功") && /Anlas|会员/.test(text)) {
+                request.success = true;
+            }
+        }
+    };
+    const observer = new MutationObserver((records) => {
+        for (const record of records) record.addedNodes.forEach(inspect);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return observer;
+}
+
+function makeQuotaError(kind, message) {
+    const error = new Error(message);
+    error.kind = kind;
+    return error;
+}
+
+function classifyQuotaError(error) {
+    const message = String(error?.message || error || "未知错误").replace(/^查询失败\s*[:：]?\s*/, "");
+    if (error?.kind) return { kind: error.kind, message };
+    if (/401|403|未授权|无权限|权限不足|API Key 无效|unauthorized|forbidden|invalid[_ ]api[_ ]key/i.test(message)) {
+        return { kind: "permission", message };
+    }
+    if (/unexpected token|json|数据.*异常|格式.*异常|undefined|NaN/i.test(message)) {
+        return { kind: "invalid", message };
+    }
+    return { kind: "error", message };
+}
+
+const isQuotaBusy = (button) => !!button && (button.disabled || button.classList.contains("is-loading"));
+
+async function queryQuota() {
+    if (quotaState.status === "loading") return;
+    const button = document.querySelector(BTN_QUOTA_QUERY);
+    const apiInput = document.querySelector(INPUT_QUOTA_API);
+    if (!button || !apiInput) {
+        quotaState = {
+            status: "unavailable",
+            data: null,
+            message: "未找到原插件的额度查询控件。请确认 st-chatu8 已更新并启用，再打开一次 NovelAI 设置页面。",
+        };
+        renderQuota();
+        return;
+    }
+    // 仅检查是否为空；不复制、不显示、不保存密钥。
+    if (!String(apiInput.value || "").trim()) {
+        quotaState = {
+            status: "permission",
+            data: null,
+            message: "尚未配置 NovelAI API Key。请先在 st-chatu8 的 NovelAI 设置中填写并保存。",
+        };
+        renderQuota();
+        return;
+    }
+
+    const before = readQuotaResult();
+    const request = { success: false, error: "" };
+    quotaState = { status: "loading", data: null, message: "" };
+    renderQuota();
+    const observer = watchQuotaToasts(request);
+    const startedAt = Date.now();
+    let sawBusy = isQuotaBusy(button);
+
+    try {
+        // 如果原插件已经在查询，就接管观察这次结果；否则像用户一样点击原按钮。
+        if (!button.disabled) button.click();
+        sawBusy ||= isQuotaBusy(button);
+
+        while (Date.now() - startedAt < QUOTA_QUERY_TIMEOUT) {
+            await sleep(120);
+            const busy = isQuotaBusy(button);
+            sawBusy ||= busy;
+            const current = readQuotaResult();
+            const changed = current.rawSignature !== before.rawSignature;
+
+            if (request.error && !busy) throw makeQuotaError("", request.error);
+            if (current.valid && (request.success || changed) && !busy) {
+                quotaState = { status: "success", data: current, message: "" };
+                renderQuota();
+                return;
+            }
+            if (sawBusy && !busy) {
+                if (changed || request.success) {
+                    throw makeQuotaError("invalid", "原插件返回了额度结果，但字段为空或格式异常。请打开原插件额度面板核对。");
+                }
+                throw makeQuotaError("error", "原插件已完成查询，但没有返回新的额度结果。请检查网络、API Key 或原插件提示。");
+            }
+            if (!sawBusy && Date.now() - startedAt > 1500) {
+                throw makeQuotaError("unavailable", "原插件的查询事件尚未就绪。请先打开一次 st-chatu8 的 NovelAI 设置页面，再重试。");
+            }
+        }
+        throw makeQuotaError("timeout", "等待原插件响应超过 45 秒。请检查网络、跨域设置或原插件是否仍在查询，然后重试。");
+    } catch (error) {
+        const failure = classifyQuotaError(error);
+        quotaState = { status: failure.kind || "error", data: null, message: failure.message };
+        renderQuota();
+    } finally {
+        observer?.disconnect();
+    }
+}
+
 /* ---------------------------------------------------------------- 悬浮窗 */
 
 let win, fab;
@@ -209,6 +378,45 @@ function buildWindow() {
                 </div>
             </div>
 
+            <div class="stqs-quota-card" id="stqs-quota-card" data-state="idle">
+                <div class="stqs-quota-head">
+                    <div class="stqs-quota-title"><i class="fa-solid fa-gauge-high"></i> 剩余额度</div>
+                    <button type="button" class="stqs-quota-query" id="stqs-quota-query" title="通过 st-chatu8 查询 NovelAI 额度">
+                        <i class="fa-solid fa-arrows-rotate" id="stqs-quota-query-icon"></i>
+                        <span id="stqs-quota-query-text">查询额度</span>
+                    </button>
+                </div>
+                <div class="stqs-quota-message" id="stqs-quota-message">
+                    <i class="fa-solid fa-circle-info" id="stqs-quota-message-icon"></i>
+                    <div class="stqs-quota-message-copy">
+                        <strong id="stqs-quota-message-title">尚未查询额度</strong>
+                        <span id="stqs-quota-message-detail">点击右上角按钮，通过 st-chatu8 查询。</span>
+                    </div>
+                </div>
+                <div class="stqs-quota-result" id="stqs-quota-result" hidden>
+                    <div class="stqs-quota-meta">
+                        <span class="stqs-quota-tier" id="stqs-quota-tier">--</span>
+                        <span class="stqs-quota-status" id="stqs-quota-status">--</span>
+                        <span class="stqs-quota-time" id="stqs-quota-time">--</span>
+                    </div>
+                    <div class="stqs-quota-v5-row">
+                        <span><i class="fa-solid fa-bolt"></i> V5 模型额度</span>
+                        <strong id="stqs-quota-percent">--%</strong>
+                    </div>
+                    <div class="stqs-quota-progress"><div id="stqs-quota-progress"></div></div>
+                    <div class="stqs-quota-refill" id="stqs-quota-refill">--</div>
+                    <div class="stqs-quota-anlas">
+                        <span><i class="fa-solid fa-coins"></i> Anlas 点数余额</span>
+                        <strong id="stqs-quota-anlas">--</strong>
+                    </div>
+                    <div class="stqs-quota-breakdown">
+                        <span id="stqs-quota-fixed">套餐: --</span>
+                        <i></i>
+                        <span id="stqs-quota-purchased">充值: --</span>
+                    </div>
+                </div>
+            </div>
+
             <div class="stqs-section-title">
                 <div class="stqs-section-name"><i class="fa-solid fa-link"></i> 绑定列表 <span id="stqs-count" class="stqs-count">0</span></div>
                 <label class="stqs-auto" title="选中某个预设时，自动切换到它排在最上方的绑定配置">
@@ -244,6 +452,7 @@ function buildWindow() {
         switchProfile(e.target.value);
         setTimeout(syncWindow, 400);
     });
+    $id("stqs-quota-query").addEventListener("click", queryQuota);
 
     win.querySelectorAll(".stqs-step").forEach((el) =>
         el.addEventListener("click", () => {
@@ -317,6 +526,71 @@ function buildWindow() {
     });
 }
 
+function quotaPercentDisplay(percent) {
+    const rounded = Math.round(percent * 100) / 100;
+    return `${rounded}%`;
+}
+
+function renderQuota() {
+    const card = $id("stqs-quota-card");
+    if (!card) return;
+    const state = quotaState.status || "idle";
+    const data = quotaState.data;
+    const success = state === "success" && !!data;
+    card.dataset.state = state;
+    card.classList.toggle("stqs-quota-low", success && data.percent <= 20);
+    card.classList.toggle("stqs-quota-warning", success && data.percent > 20 && data.percent <= 50);
+
+    const button = $id("stqs-quota-query");
+    const buttonIcon = $id("stqs-quota-query-icon");
+    const buttonText = $id("stqs-quota-query-text");
+    button.disabled = state === "loading";
+    buttonIcon.className = state === "loading"
+        ? "fa-solid fa-circle-notch fa-spin"
+        : "fa-solid fa-arrows-rotate";
+    buttonText.textContent = state === "loading"
+        ? "查询中"
+        : (success || state === "error" || state === "permission" || state === "invalid" || state === "timeout" ? "重新查询" : "查询额度");
+    button.title = state === "loading" ? "正在等待原插件返回结果" : "通过 st-chatu8 查询 NovelAI 额度";
+
+    const message = $id("stqs-quota-message");
+    const result = $id("stqs-quota-result");
+    message.hidden = success;
+    result.hidden = !success;
+    if (!success) {
+        const info = {
+            idle: ["尚未查询额度", "点击右上角按钮，通过 st-chatu8 查询。", "fa-circle-info"],
+            loading: ["正在查询额度…", "正在等待原插件返回结果，请勿重复点击。", "fa-circle-notch fa-spin"],
+            permission: ["无权限或 API Key 未配置", quotaState.message, "fa-lock"],
+            unavailable: ["查询功能不可用", quotaState.message, "fa-plug"],
+            timeout: ["查询超时", quotaState.message, "fa-clock"],
+            invalid: ["额度数据异常", quotaState.message, "fa-database"],
+            error: ["额度查询失败", quotaState.message || "请检查原插件的提示信息后重试。", "fa-triangle-exclamation"],
+        }[state] || ["额度查询失败", quotaState.message || "未知错误", "fa-triangle-exclamation"];
+        $id("stqs-quota-message-icon").className = `stqs-quota-message-icon fa-solid ${info[2]}`;
+        $id("stqs-quota-message-title").textContent = info[0];
+        $id("stqs-quota-message-detail").textContent = info[1];
+        return;
+    }
+
+    $id("stqs-quota-tier").textContent = data.tier;
+    const status = $id("stqs-quota-status");
+    status.textContent = data.membershipStatus;
+    status.className = `stqs-quota-status${data.active ? "" : " stqs-expired"}`;
+    $id("stqs-quota-time").textContent = data.time;
+    const percent = $id("stqs-quota-percent");
+    percent.textContent = quotaPercentDisplay(data.percent);
+    percent.title = `原始值：${data.percentRaw}%`;
+    const progress = $id("stqs-quota-progress");
+    progress.style.width = `${Math.max(0, Math.min(100, data.percent))}%`;
+    $id("stqs-quota-refill").textContent = data.refill || "恢复状态未知";
+    const anlas = $id("stqs-quota-anlas");
+    anlas.textContent = data.anlas.toLocaleString("zh-CN");
+    anlas.title = `原始值：${data.anlasRaw}`;
+    $id("stqs-quota-fixed").textContent = data.fixed;
+    $id("stqs-quota-purchased").textContent = data.purchased;
+}
+
 function setWinPos(left, top) {
     const w = win.offsetWidth || 380;
     const h = win.offsetHeight || 400;
@@ -330,6 +604,7 @@ const isOpen = () => win.classList.contains("stqs-open");
 
 function openWindow() {
     renderBindings();
+    renderQuota();
     syncWindow();
     win.classList.add("stqs-open");
     const p = cfg().winPos;
@@ -647,9 +922,9 @@ function openPreviewEditor(id) {
                 </div>
                 <div class="stqs-preview-loading" id="stqs-preview-loading" hidden><i class="fa-solid fa-circle-notch fa-spin"></i> 正在压缩图片…</div>
             </div>
-            <input id="stqs-preview-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <input id="stqs-preview-file" type="file" accept="image/*" hidden>
             <div class="stqs-preview-actions">
-                <button type="button" class="stqs-btn stqs-btn-primary" id="stqs-preview-choose"><i class="fa-solid fa-folder-open"></i> 选择图片</button>
+                <button type="button" class="stqs-btn stqs-btn-primary" id="stqs-preview-choose"><i class="fa-solid fa-images"></i> 选择图片</button>
                 <button type="button" class="stqs-btn" id="stqs-preview-paste"><i class="fa-regular fa-clipboard"></i> 粘贴剪贴板</button>
                 <button type="button" class="stqs-btn stqs-btn-danger" id="stqs-preview-remove"><i class="fa-regular fa-trash-can"></i> 移除</button>
             </div>
@@ -660,6 +935,14 @@ function openPreviewEditor(id) {
 
     const fileInput = $id("stqs-preview-file");
     const dropzone = $id("stqs-dropzone");
+    const isTouchDevice = navigator.maxTouchPoints > 0
+        || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    if (isTouchDevice) {
+        // 不加 capture：调起系统相册/图片选择器，而不是强制打开相机。
+        $id("stqs-preview-choose").innerHTML = '<i class="fa-solid fa-images"></i> 从相册选择';
+        dropzone.title = "点击从相册或文件中选择图片";
+        previewModal.querySelector("#stqs-preview-placeholder > span").textContent = "点击从相册选择，也可以粘贴剪贴板图片";
+    }
     $id("stqs-preview-close").addEventListener("click", closePreviewEditor);
     $id("stqs-preview-choose").addEventListener("click", () => fileInput.click());
     dropzone.addEventListener("click", () => fileInput.click());
@@ -781,8 +1064,11 @@ async function setPreviewFromFile(file) {
     const id = previewBindingId;
     const b = bindingById(id);
     if (!b) return;
-    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
-        toastr.warning("请选择 PNG、JPG、WebP 或 GIF 图片", "预览图");
+    const isSvg = file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
+    const isImage = file.type.startsWith("image/")
+        || /\.(png|jpe?g|webp|gif|avif|heic|heif)$/i.test(file.name);
+    if (!isImage || isSvg) {
+        toastr.warning("请选择浏览器支持的图片文件（不支持 SVG）", "预览图");
         return;
     }
     if (file.size > MAX_IMAGE_FILE_SIZE) {
