@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d5dfc"/>
+      <stop offset="1" stop-color="#ff6fb1"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <rect width="128" height="64" rx="30" fill="url(#shine)"/>
+  <!-- 两条首尾相接的循环箭头：代表“切换” -->
+  <g fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round">
+    <path d="M29.2 54.7 A36 36 0 0 1 89.5 38.5"/>
+    <path d="M98.8 73.3 A36 36 0 0 1 38.5 89.5"/>
+  </g>
+  <g fill="#fff">
+    <polygon points="97.3,30.7 81.7,46.3 99.4,48.4"/>
+    <polygon points="30.7,97.3 46.3,81.7 28.6,79.6"/>
+    <!-- 中间的四角星：代表 AI 生图 -->
+    <path d="M64 45 Q66.5 61.5 83 64 Q66.5 66.5 64 83 Q61.5 66.5 45 64 Q61.5 61.5 64 45 Z"/>
+  </g>
+</svg>

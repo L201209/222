@@ -1,0 +1,117 @@
+/* st-chatu8 快速切换 —— 样式（颜色跟随酒馆当前主题） */
+
+/* ---------- 悬浮图标 ---------- */
+#stqs-fab {
+    position: fixed;
+    z-index: 8999;
+    width: 44px;
+    height: 44px;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .5));
+    opacity: .9;
+    transition: opacity .15s, transform .15s;
+}
+#stqs-fab:hover { opacity: 1; transform: scale(1.06); }
+#stqs-fab img { width: 100%; height: 100%; display: block; pointer-events: none; }
+#stqs-fab.stqs-hidden { display: none; }
+
+/* ---------- 悬浮窗 ---------- */
+#stqs-win {
+    position: fixed;
+    z-index: 9000;
+    width: min(330px, 94vw);
+    box-sizing: border-box;
+    border-radius: 12px;
+    overflow: hidden;
+    color: var(--SmartThemeBodyColor, #ddd);
+    background: var(--SmartThemeBlurTintColor, #222);
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
+    backdrop-filter: blur(var(--SmartThemeBlurStrength, 8px));
+    display: none;
+    font-size: 14px;
+}
+#stqs-win.stqs-open { display: block; }
+
+.stqs-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px 7px 10px;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #555);
+    background: rgba(128, 128, 128, .12);
+}
+.stqs-title-icon { width: 20px; height: 20px; border-radius: 5px; pointer-events: none; }
+.stqs-title { flex: 1; font-weight: 600; }
+.stqs-tbtn {
+    width: 26px; height: 26px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 6px;
+    cursor: pointer;
+    opacity: .55;
+}
+.stqs-tbtn:hover { opacity: 1; background: rgba(128, 128, 128, .25); }
+#stqs-pin.stqs-on { opacity: 1; color: var(--SmartThemeQuoteColor, #9c9); }
+#stqs-pin i { transition: transform .15s; transform: rotate(45deg); }
+#stqs-pin.stqs-on i { transform: rotate(0deg); }
+
+.stqs-body { padding: 8px 12px 12px; }
+
+.stqs-label { margin: 8px 0 3px; font-size: 12px; opacity: .75; }
+.stqs-row { display: flex; gap: 6px; align-items: center; }
+.stqs-row select { flex: 1; min-width: 0; margin: 0; }
+.stqs-step {
+    flex: 0 0 auto;
+    width: 30px; height: 30px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    opacity: .85;
+}
+.stqs-step:hover { opacity: 1; background: rgba(128, 128, 128, .2); }
+
+/* ---------- 绑定列表 ---------- */
+.stqs-section-title {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 14px 0 5px;
+    font-size: 12px;
+}
+.stqs-section-title > span { opacity: .75; }
+.stqs-auto { display: flex; align-items: center; gap: 4px; cursor: pointer; opacity: .9; }
+.stqs-auto input { margin: 0; }
+
+.stqs-list { display: flex; flex-direction: column; gap: 5px; max-height: 210px; overflow-y: auto; }
+.stqs-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+}
+.stqs-item:hover { background: rgba(128, 128, 128, .18); }
+.stqs-item.stqs-active { border-color: var(--SmartThemeQuoteColor, #7a7); background: rgba(128, 200, 128, .12); }
+.stqs-item.stqs-missing { opacity: .5; }
+.stqs-item.stqs-missing .stqs-item-preset,
+.stqs-item.stqs-missing .stqs-item-profile { text-decoration: line-through; }
+.stqs-item-main {
+    flex: 1; min-width: 0;
+    display: flex; align-items: baseline; gap: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.stqs-item-preset { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.stqs-item-arrow { opacity: .55; flex: 0 0 auto; }
+.stqs-item-profile { opacity: .9; overflow: hidden; text-overflow: ellipsis; }
+.stqs-item-del { opacity: .45; padding: 2px 6px; }
+.stqs-item-del:hover { opacity: 1; color: #e66; }
+.stqs-empty { font-size: 12px; opacity: .55; padding: 4px 0; }
+
+.stqs-save { margin: 8px 0 0; width: 100%; box-sizing: border-box; justify-content: center; }
+
+.stqs-foot { margin-top: 10px; font-size: 12px; opacity: .75; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.stqs-foot input { margin: 0; }
