@@ -1,9 +1,12 @@
 /**
- * st-chatu8 快速切换  v2
+ * st-chatu8 快速切换 v3
  *
  * st-chatu8（NovelAI 页面）的独立配套扩展：
  *   · 悬浮窗：随时一键切换「提示词预设」和「当前配置」
- *   · 绑定：把「预设 → 配置」存成绑定，选中预设时自动切到对应配置（可关闭）
+ *   · 多重绑定：同一预设可同时绑定多个配置，点击条目精确切换
+ *   · 自动联动：选中预设时，采用该预设排在最上方的绑定
+ *   · 绑定排序：拖动把手调整顺序，带 FLIP 位移动画
+ *   · 预览图片：每条绑定可设置预览图，支持文件、拖放和剪贴板粘贴
  *
  * 不修改 st-chatu8 的任何文件：只是像手动操作那样去设置它的下拉框、点它的按钮，
  * 所以它自己的逻辑（未保存修改确认、保存、提示等）照常运行。
@@ -11,8 +14,8 @@
 import { extension_settings } from "../../../extensions.js";
 import { saveSettingsDebounced } from "../../../../script.js";
 
-const MODULE = "st-chatu8-quickswitch"; // 本扩展自己的设置键
-const TARGET = "st-chatu8";             // 原插件的设置键
+const MODULE = "st-chatu8-quickswitch";
+const TARGET = "st-chatu8";
 
 // 原插件的元素 ID（如果以后原插件改名了，只需要改这里）
 const SEL_PRESET = "#yusheid_novelai";
@@ -20,32 +23,38 @@ const SEL_PROFILE = "#novelai_profile_id";
 const BTN_PROFILE_LOAD = "#novelai_profile_load";
 
 // 原插件的设置字段
-const KEY_PRESETS = "yushe";                  // 所有提示词预设 {名称: {...}}
-const KEY_PRESET_CUR = "yusheid_novelai";     // 当前提示词预设名
-const KEY_PROFILES = "novelai_profiles";      // 所有 NovelAI 配置档案 {名称: {...}}
-const KEY_PROFILE_CUR = "novelai_profile_id"; // 当前配置档案名
+const KEY_PRESETS = "yushe";
+const KEY_PRESET_CUR = "yusheid_novelai";
+const KEY_PROFILES = "novelai_profiles";
+const KEY_PROFILE_CUR = "novelai_profile_id";
 
 const ICON_URL = new URL("./icon.svg", import.meta.url).href;
 const FAB_SIZE = 44;
+const MAX_IMAGE_FILE_SIZE = 20 * 1024 * 1024;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const $id = (id) => document.getElementById(id);
+let fallbackId = 0;
+const uid = () => globalThis.crypto?.randomUUID?.()
+    || `stqs-${Date.now().toString(36)}-${(++fallbackId).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /* ---------------------------------------------------------------- 设置 */
 
 function cfg() {
     const s = (extension_settings[MODULE] ??= {});
-    s.autoLink ??= true;   // 选中预设时自动切换到绑定的配置
-    s.showFab ??= true;    // 显示悬浮图标
-    s.pinned ??= true;     // 悬浮窗固定（点窗口外面不会关闭）
-    s.open ??= false;      // 悬浮窗是否打开（刷新后保持）
-    s.fabPos ??= null;     // { left, top }
-    s.winPos ??= null;     // { left, top }
+    s.autoLink ??= true;
+    s.showFab ??= true;
+    s.pinned ??= true;
+    s.open ??= false;
+    s.fabPos ??= null;
+    s.winPos ??= null;
+    let changed = false;
+
     if (!Array.isArray(s.bindings)) {
-        // 首次运行：从 v1 的“组合”迁移；没有的话放两条示例，之后可自行删改
+        // 从 v1 的“组合”迁移；v3 按完整“预设 + 配置”组合去重，不再按预设名去重。
         const migrated = [];
         for (const c of s.combos || []) {
-            if (c.preset && c.profile && !migrated.some((b) => b.preset === c.preset)) {
+            if (c.preset && c.profile && !migrated.some((b) => b.preset === c.preset && b.profile === c.profile)) {
                 migrated.push({ preset: c.preset, profile: c.profile });
             }
         }
@@ -56,8 +65,22 @@ function cfg() {
                 { preset: "江晦用", profile: "默认" },
             ];
         delete s.combos;
-        saveSettingsDebounced();
+        changed = true;
     }
+
+    // v2 → v3：保留所有旧绑定，补充稳定 ID 和预览图字段。
+    for (const b of s.bindings) {
+        if (!b || typeof b !== "object") continue;
+        if (!b.id) {
+            b.id = uid();
+            changed = true;
+        }
+        if (typeof b.preview !== "string") {
+            b.preview = "";
+            changed = true;
+        }
+    }
+    if (changed) saveSettingsDebounced();
     return s;
 }
 
@@ -70,7 +93,10 @@ const listPresets = () => sortZh(Object.keys(target()[KEY_PRESETS] || {}));
 const listProfiles = () => sortZh(Object.keys(target()[KEY_PROFILES] || {}));
 const curPreset = () => target()[KEY_PRESET_CUR] || "";
 const curProfile = () => target()[KEY_PROFILE_CUR] || "";
+const bindingById = (id) => cfg().bindings.find((b) => b.id === id);
+// 同一预设允许绑定多个配置；自动联动采用列表中排在最前面的一条。
 const bindingFor = (preset) => cfg().bindings.find((b) => b.preset === preset);
+let lastPreset = null;
 
 /* ---------------------------------------------------------------- 切换（遥控原插件） */
 
@@ -81,7 +107,7 @@ function pluginReady(silent = false) {
 }
 
 /** 切换提示词预设（等同于手动在下拉框里选择） */
-function switchPreset(name) {
+function switchPreset(name, fromBinding = false) {
     if (!pluginReady()) return false;
     const sel = document.querySelector(SEL_PRESET);
     if (![...sel.options].some((o) => o.value === name)) {
@@ -91,7 +117,8 @@ function switchPreset(name) {
     if (curPreset() === name) return true;
     sel.value = name;
     sel.dispatchEvent(new Event("change", { bubbles: true }));
-    // 原插件在没有未保存修改时立刻切换；有未保存修改时会先弹确认框，此时不提示
+    // 点击绑定应用的是用户指定的那一条，不再被自动联动改到同预设的其他配置。
+    if (fromBinding && curPreset() === name) lastPreset = name;
     setTimeout(() => {
         if (curPreset() === name) toastr.success(`提示词预设：${name}`, "快速切换", { timeOut: 1500 });
     }, 250);
@@ -112,34 +139,29 @@ function switchProfile(name) {
         return false;
     }
     sel.value = name;
-    btn.click(); // 原插件自己会弹出“已加载配置: xxx”
+    btn.click();
     return true;
 }
 
 /** 应用一条绑定：先配置、后预设 */
 async function applyBinding(b) {
-    if (!pluginReady()) return;
+    if (!b || !pluginReady()) return;
     if (b.profile && curProfile() !== b.profile) {
         switchProfile(b.profile);
         await sleep(200);
     }
-    if (b.preset && curPreset() !== b.preset) switchPreset(b.preset);
+    if (b.preset && curPreset() !== b.preset) switchPreset(b.preset, true);
     setTimeout(syncWindow, 400);
 }
 
 /* ---------------------------------------------------------------- 联动：预设变了 → 自动切配置 */
 
-let lastPreset = null;
-
-/**
- * 轮询原插件的“当前预设”。无论是在下拉框、可视化选择器、本窗口还是 AI 助手里切换的预设，
- * 只要它变了就会被发现（比监听 change 事件更可靠）。
- */
+/** 轮询原插件的当前预设，兼容下拉框、可视化选择器和本扩展的切换。 */
 function watchPreset() {
     const p = curPreset();
     if (!p) return;
     if (lastPreset === null) {
-        lastPreset = p; // 刚启动时只记录，不自动动手
+        lastPreset = p;
         return;
     }
     if (p === lastPreset) return;
@@ -155,44 +177,55 @@ function watchPreset() {
 /* ---------------------------------------------------------------- 悬浮窗 */
 
 let win, fab;
+let previewModal = null;
+let previewBindingId = null;
 
 function buildWindow() {
     win = document.createElement("div");
     win.id = "stqs-win";
     win.innerHTML = `
         <div class="stqs-titlebar">
-            <img class="stqs-title-icon" src="${ICON_URL}" alt="" draggable="false">
-            <span class="stqs-title">NAI 快速切换</span>
-            <span class="stqs-tbtn" id="stqs-pin" title="固定：开启后点窗口外面不会关闭"><i class="fa-solid fa-thumbtack"></i></span>
-            <span class="stqs-tbtn" id="stqs-close" title="关闭"><i class="fa-solid fa-xmark"></i></span>
+            <div class="stqs-title-icon-wrap"><img class="stqs-title-icon" src="${ICON_URL}" alt="" draggable="false"></div>
+            <div class="stqs-title-copy">
+                <span class="stqs-title">NAI 快速切换</span>
+                <span class="stqs-subtitle">预设与配置联动</span>
+            </div>
+            <button type="button" class="stqs-tbtn" id="stqs-pin" title="固定：开启后点窗口外面不会关闭"><i class="fa-solid fa-thumbtack"></i></button>
+            <button type="button" class="stqs-tbtn" id="stqs-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="stqs-body">
-            <div class="stqs-label">提示词预设</div>
-            <div class="stqs-row">
-                <div class="stqs-step" data-kind="preset" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></div>
-                <select id="stqs-preset" class="text_pole"></select>
-                <div class="stqs-step" data-kind="preset" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></div>
-            </div>
-
-            <div class="stqs-label">当前配置</div>
-            <div class="stqs-row">
-                <div class="stqs-step" data-kind="profile" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></div>
-                <select id="stqs-profile" class="text_pole"></select>
-                <div class="stqs-step" data-kind="profile" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></div>
+            <div class="stqs-control-card">
+                <div class="stqs-control-block">
+                    <div class="stqs-label"><i class="fa-solid fa-wand-magic-sparkles"></i> 提示词预设</div>
+                    <div class="stqs-row">
+                        <button type="button" class="stqs-step" data-kind="preset" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
+                        <select id="stqs-preset" class="text_pole"></select>
+                        <button type="button" class="stqs-step" data-kind="preset" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
+                    </div>
+                </div>
+                <div class="stqs-control-block">
+                    <div class="stqs-label"><i class="fa-solid fa-sliders"></i> 当前配置</div>
+                    <div class="stqs-row">
+                        <button type="button" class="stqs-step" data-kind="profile" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
+                        <select id="stqs-profile" class="text_pole"></select>
+                        <button type="button" class="stqs-step" data-kind="profile" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
+                    </div>
+                </div>
             </div>
 
             <div class="stqs-section-title">
-                <span>绑定（预设 → 配置）</span>
-                <label class="stqs-auto" title="选中某个预设时，自动切换到它绑定的配置">
-                    <input type="checkbox" id="stqs-autolink"> 自动联动
+                <div class="stqs-section-name"><i class="fa-solid fa-link"></i> 绑定列表 <span id="stqs-count" class="stqs-count">0</span></div>
+                <label class="stqs-auto" title="选中某个预设时，自动切换到它排在最上方的绑定配置">
+                    <input type="checkbox" id="stqs-autolink"><span>自动联动</span>
                 </label>
             </div>
+            <div class="stqs-list-note"><i class="fa-solid fa-grip-vertical"></i> 拖动排序；同一预设有多条时，自动联动使用最上方绑定</div>
             <div class="stqs-list" id="stqs-list"></div>
-            <div id="stqs-save" class="menu_button stqs-save">
-                <i class="fa-solid fa-link"></i>&nbsp;把当前「预设 → 配置」存为绑定
-            </div>
+            <button type="button" id="stqs-save" class="stqs-save">
+                <i class="fa-solid fa-plus"></i><span>保存当前「预设 → 配置」</span>
+            </button>
 
-            <label class="stqs-foot"><input type="checkbox" id="stqs-showfab"> 显示悬浮图标（关闭后可从魔法棒菜单打开）</label>
+            <label class="stqs-foot"><input type="checkbox" id="stqs-showfab"><span>显示悬浮图标</span><span class="stqs-foot-hint">关闭后可从魔法棒菜单打开</span></label>
         </div>
     `;
     document.body.appendChild(win);
@@ -251,9 +284,11 @@ function buildWindow() {
     bar.addEventListener("pointerdown", (e) => {
         if (e.target.closest(".stqs-tbtn")) return;
         dragging = true;
-        sx = e.clientX; sy = e.clientY;
+        sx = e.clientX;
+        sy = e.clientY;
         const r = win.getBoundingClientRect();
-        ox = r.left; oy = r.top;
+        ox = r.left;
+        oy = r.top;
         bar.setPointerCapture?.(e.pointerId);
     });
     bar.addEventListener("pointermove", (e) => {
@@ -271,11 +306,10 @@ function buildWindow() {
     bar.addEventListener("pointerup", endDrag);
     bar.addEventListener("pointercancel", endDrag);
 
-    // 未固定时，点击窗口外部关闭
     document.addEventListener("pointerdown", (e) => {
         if (cfg().pinned || !isOpen()) return;
         if (win.contains(e.target) || fab?.contains(e.target)) return;
-        if (e.target.closest?.("#stqs-menu-item")) return;
+        if (e.target.closest?.("#stqs-menu-item, #stqs-preview-modal")) return;
         closeWindow();
     });
 
@@ -288,8 +322,8 @@ function buildWindow() {
 }
 
 function setWinPos(left, top) {
-    const w = win.offsetWidth || 330;
-    const h = win.offsetHeight || 300;
+    const w = win.offsetWidth || 380;
+    const h = win.offsetHeight || 400;
     const l = Math.max(4, Math.min(left, window.innerWidth - w - 4));
     const t = Math.max(4, Math.min(top, window.innerHeight - Math.min(h, 120) - 4));
     win.style.left = `${l}px`;
@@ -304,12 +338,13 @@ function openWindow() {
     win.classList.add("stqs-open");
     const p = cfg().winPos;
     if (p) setWinPos(p.left, p.top);
-    else setWinPos(window.innerWidth - (win.offsetWidth || 330) - 14, 80);
+    else setWinPos(window.innerWidth - (win.offsetWidth || 380) - 14, 80);
     cfg().open = true;
     saveSettingsDebounced();
 }
 
 function closeWindow() {
+    closePreviewEditor();
     win.classList.remove("stqs-open");
     cfg().open = false;
     saveSettingsDebounced();
@@ -325,76 +360,506 @@ function saveBinding() {
         return;
     }
     const list = cfg().bindings;
-    const i = list.findIndex((b) => b.preset === preset);
-    if (i >= 0) list[i] = { preset, profile };
-    else list.push({ preset, profile });
+    if (list.some((b) => b.preset === preset && b.profile === profile)) {
+        toastr.info("这条「预设 → 配置」绑定已经存在", "快速切换", { timeOut: 1800 });
+        return;
+    }
+    list.push({ id: uid(), preset, profile, preview: "" });
     saveSettingsDebounced();
     renderBindings();
-    toastr.success(`${i >= 0 ? "已更新" : "已添加"}绑定：${preset} → ${profile}`, "快速切换", { timeOut: 2000 });
+    const box = $id("stqs-list");
+    box?.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    toastr.success(`已添加绑定：${preset} → ${profile}`, "快速切换", { timeOut: 2000 });
 }
+
+/* ---------------------------------------------------------------- 绑定列表与拖动排序 */
 
 function renderBindings() {
     const box = $id("stqs-list");
-    if (!box) return;
+    if (!box || sortState?.active) return;
     box.textContent = "";
     const list = cfg().bindings;
+    const count = $id("stqs-count");
+    if (count) count.textContent = String(list.length);
+
     if (!list.length) {
         const empty = document.createElement("div");
         empty.className = "stqs-empty";
-        empty.textContent = "还没有绑定。先在上面选好预设和配置，再点下面的按钮保存。";
+        empty.innerHTML = '<i class="fa-regular fa-bookmark"></i><span>还没有绑定<br>在上方选好预设和配置，再点击下方按钮保存。</span>';
         box.appendChild(empty);
         return;
     }
+
     const presets = new Set(listPresets());
     const profiles = new Set(listProfiles());
-    list.forEach((b, i) => {
+    list.forEach((b) => {
         const row = document.createElement("div");
         row.className = "stqs-item";
-        row.dataset.i = i;
+        row.dataset.id = b.id;
+        row.title = "点击应用这条绑定";
         const missing = !presets.has(b.preset) || !profiles.has(b.profile);
         if (missing) {
             row.classList.add("stqs-missing");
             row.title = "这条绑定里的预设或配置已经不存在了";
         }
 
+        const handle = document.createElement("button");
+        handle.type = "button";
+        handle.className = "stqs-drag-handle";
+        handle.title = "按住拖动排序";
+        handle.setAttribute("aria-label", "拖动绑定排序");
+        handle.innerHTML = '<i class="fa-solid fa-grip-vertical"></i>';
+        handle.addEventListener("pointerdown", (e) => startSort(e, row, handle));
+
+        const thumb = document.createElement("button");
+        thumb.type = "button";
+        thumb.className = "stqs-preview-thumb";
+        thumb.title = b.preview ? "查看或更换预览图" : "添加预览图（支持复制粘贴）";
+        if (b.preview) {
+            const img = document.createElement("img");
+            img.src = b.preview;
+            img.alt = "绑定预览图";
+            img.draggable = false;
+            thumb.appendChild(img);
+        } else {
+            thumb.innerHTML = '<i class="fa-regular fa-image"></i><span class="stqs-thumb-plus">+</span>';
+            thumb.classList.add("stqs-no-preview");
+        }
+        thumb.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openPreviewEditor(b.id);
+        });
+
         const main = document.createElement("div");
         main.className = "stqs-item-main";
+        const top = document.createElement("div");
+        top.className = "stqs-item-top";
         const a = document.createElement("span");
         a.className = "stqs-item-preset";
         a.textContent = b.preset;
-        const arrow = document.createElement("span");
-        arrow.className = "stqs-item-arrow";
-        arrow.textContent = "→";
+        const badge = document.createElement("span");
+        badge.className = "stqs-active-badge";
+        badge.textContent = "当前";
+        top.append(a, badge);
+        const route = document.createElement("div");
+        route.className = "stqs-item-route";
+        const arrow = document.createElement("i");
+        arrow.className = "fa-solid fa-arrow-right stqs-item-arrow";
         const c = document.createElement("span");
         c.className = "stqs-item-profile";
         c.textContent = b.profile;
-        main.append(a, arrow, c);
+        route.append(arrow, c);
+        main.append(top, route);
 
-        const del = document.createElement("div");
+        const del = document.createElement("button");
+        del.type = "button";
         del.className = "stqs-item-del";
         del.title = "删除这条绑定";
-        del.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+        del.innerHTML = '<i class="fa-regular fa-trash-can"></i>';
         del.addEventListener("click", (e) => {
             e.stopPropagation();
-            cfg().bindings.splice(i, 1);
+            const index = cfg().bindings.findIndex((item) => item.id === b.id);
+            if (index >= 0) cfg().bindings.splice(index, 1);
+            if (previewBindingId === b.id) closePreviewEditor();
             saveSettingsDebounced();
             renderBindings();
         });
 
-        row.append(main, del);
-        row.addEventListener("click", () => applyBinding(b));
+        row.append(handle, thumb, main, del);
+        row.addEventListener("click", (e) => {
+            if (e.target.closest("button")) return;
+            applyBinding(bindingById(row.dataset.id));
+        });
         box.appendChild(row);
     });
     markActive();
 }
 
 function markActive() {
-    const list = cfg().bindings;
+    if (!win) return;
     win.querySelectorAll(".stqs-item").forEach((row) => {
-        const b = list[Number(row.dataset.i)];
+        const b = bindingById(row.dataset.id);
         row.classList.toggle("stqs-active", !!b && b.preset === curPreset() && b.profile === curProfile());
     });
 }
+
+let sortState = null;
+
+function startSort(e, row, handle) {
+    if (e.button !== 0 || sortState) return;
+    e.preventDefault();
+    sortState = {
+        row,
+        handle,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        rect: row.getBoundingClientRect(),
+        active: false,
+        placeholder: null,
+    };
+    handle.setPointerCapture?.(e.pointerId);
+    document.addEventListener("pointermove", moveSort);
+    document.addEventListener("pointerup", endSort);
+    document.addEventListener("pointercancel", endSort);
+}
+
+function activateSort(state) {
+    const { row, rect } = state;
+    const box = row.parentElement;
+    const placeholder = document.createElement("div");
+    placeholder.className = "stqs-sort-placeholder";
+    placeholder.style.height = `${rect.height}px`;
+    row.before(placeholder);
+    state.placeholder = placeholder;
+    state.active = true;
+    row.classList.add("stqs-dragging");
+    box.classList.add("stqs-sorting");
+    document.body.classList.add("stqs-drag-active");
+    Object.assign(row.style, {
+        position: "fixed",
+        left: `${rect.left}px`,
+        top: `${rect.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        margin: "0",
+        zIndex: "10001",
+        animation: "none",
+    });
+}
+
+function moveSort(e) {
+    const state = sortState;
+    if (!state || e.pointerId !== state.pointerId) return;
+    if (!state.active) {
+        if (Math.hypot(e.clientX - state.startX, e.clientY - state.startY) < 5) return;
+        activateSort(state);
+    }
+    e.preventDefault();
+    const { row, placeholder, startX, startY, rect } = state;
+    const box = row.parentElement;
+    const tilt = Math.max(-1.2, Math.min(1.2, (e.clientX - startX) * 0.03));
+    row.style.transform = `translate3d(0, ${e.clientY - startY}px, 0) scale(1.025) rotate(${tilt}deg)`;
+
+    const boxRect = box.getBoundingClientRect();
+    if (e.clientY < boxRect.top + 24) box.scrollTop -= 12;
+    else if (e.clientY > boxRect.bottom - 24) box.scrollTop += 12;
+
+    const siblings = [...box.querySelectorAll(".stqs-item:not(.stqs-dragging)")];
+    const oldRects = new Map(siblings.map((el) => [el, el.getBoundingClientRect()]));
+    const before = siblings.find((el) => {
+        const r = el.getBoundingClientRect();
+        return e.clientY < r.top + r.height / 2;
+    });
+    if (before) box.insertBefore(placeholder, before);
+    else box.appendChild(placeholder);
+    animateFlip(siblings, oldRects);
+
+    // 保持长条在可视范围内，避免拖出屏幕后难以松手。
+    if (rect.width > window.innerWidth) row.style.maxWidth = "calc(100vw - 16px)";
+}
+
+function animateFlip(rows, oldRects) {
+    for (const el of rows) {
+        const old = oldRects.get(el);
+        if (!old) continue;
+        const dy = old.top - el.getBoundingClientRect().top;
+        if (!dy) continue;
+        clearTimeout(el._stqsFlipTimer);
+        el.style.transition = "none";
+        el.style.transform = `translateY(${dy}px)`;
+        requestAnimationFrame(() => {
+            if (!el.isConnected) return;
+            el.style.transition = "transform 160ms cubic-bezier(.2,.8,.2,1)";
+            el.style.transform = "translateY(0)";
+        });
+        el._stqsFlipTimer = setTimeout(() => {
+            el.style.transition = "";
+            el.style.transform = "";
+        }, 175);
+    }
+}
+
+function removeSortListeners() {
+    document.removeEventListener("pointermove", moveSort);
+    document.removeEventListener("pointerup", endSort);
+    document.removeEventListener("pointercancel", endSort);
+}
+
+function endSort(e) {
+    const state = sortState;
+    if (!state || e.pointerId !== state.pointerId) return;
+    removeSortListeners();
+    state.handle.releasePointerCapture?.(e.pointerId);
+    if (!state.active) {
+        sortState = null;
+        return;
+    }
+    const target = state.placeholder.getBoundingClientRect();
+    state.row.style.transition = "transform 180ms cubic-bezier(.2,.85,.25,1), box-shadow 180ms ease";
+    state.row.style.transform = `translate3d(${target.left - state.rect.left}px, ${target.top - state.rect.top}px, 0) scale(1) rotate(0)`;
+    setTimeout(() => finishSort(state), 180);
+}
+
+function finishSort(state) {
+    if (sortState !== state) return;
+    const { row, placeholder } = state;
+    const box = row.parentElement;
+    placeholder.replaceWith(row);
+    row.removeAttribute("style");
+    row.classList.remove("stqs-dragging");
+    box.classList.remove("stqs-sorting");
+    document.body.classList.remove("stqs-drag-active");
+    box.querySelectorAll(".stqs-item").forEach((el) => {
+        clearTimeout(el._stqsFlipTimer);
+        el.style.transition = "";
+        el.style.transform = "";
+    });
+
+    const byId = new Map(cfg().bindings.map((b) => [b.id, b]));
+    const ordered = [...box.querySelectorAll(".stqs-item")]
+        .map((el) => byId.get(el.dataset.id))
+        .filter(Boolean);
+    if (ordered.length === cfg().bindings.length) cfg().bindings = ordered;
+    sortState = null;
+    saveSettingsDebounced();
+    markActive();
+}
+
+/* ---------------------------------------------------------------- 预览图：文件 / 拖放 / 剪贴板 */
+
+function openPreviewEditor(id) {
+    closePreviewEditor();
+    const b = bindingById(id);
+    if (!b) return;
+    previewBindingId = id;
+    previewModal = document.createElement("div");
+    previewModal.id = "stqs-preview-modal";
+    previewModal.innerHTML = `
+        <div class="stqs-preview-dialog" role="dialog" aria-modal="true" aria-label="绑定预览图">
+            <div class="stqs-preview-header">
+                <div><i class="fa-regular fa-image"></i><span>绑定预览图</span></div>
+                <button type="button" class="stqs-tbtn" id="stqs-preview-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="stqs-preview-binding" id="stqs-preview-binding"></div>
+            <div class="stqs-dropzone" id="stqs-dropzone" tabindex="0" title="点击选择图片，或将图片拖到这里">
+                <img id="stqs-preview-image" alt="绑定预览图" hidden>
+                <div class="stqs-preview-placeholder" id="stqs-preview-placeholder">
+                    <div class="stqs-preview-image-icon"><i class="fa-regular fa-image"></i><span>+</span></div>
+                    <strong>添加预览效果图</strong>
+                    <span>点击选择、拖入图片，或直接 Ctrl+V 粘贴</span>
+                </div>
+                <div class="stqs-preview-loading" id="stqs-preview-loading" hidden><i class="fa-solid fa-circle-notch fa-spin"></i> 正在压缩图片…</div>
+            </div>
+            <input id="stqs-preview-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <div class="stqs-preview-actions">
+                <button type="button" class="stqs-btn stqs-btn-primary" id="stqs-preview-choose"><i class="fa-solid fa-folder-open"></i> 选择图片</button>
+                <button type="button" class="stqs-btn" id="stqs-preview-paste"><i class="fa-regular fa-clipboard"></i> 粘贴剪贴板</button>
+                <button type="button" class="stqs-btn stqs-btn-danger" id="stqs-preview-remove"><i class="fa-regular fa-trash-can"></i> 移除</button>
+            </div>
+            <div class="stqs-preview-hint">支持截图后按 Ctrl+V；图片会自动压缩为 WebP，并随扩展设置保存。</div>
+        </div>
+    `;
+    document.body.appendChild(previewModal);
+
+    const fileInput = $id("stqs-preview-file");
+    const dropzone = $id("stqs-dropzone");
+    $id("stqs-preview-close").addEventListener("click", closePreviewEditor);
+    $id("stqs-preview-choose").addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            fileInput.click();
+        }
+    });
+    fileInput.addEventListener("change", () => {
+        const file = fileInput.files?.[0];
+        if (file) setPreviewFromFile(file);
+        fileInput.value = "";
+    });
+    $id("stqs-preview-paste").addEventListener("click", pasteClipboardImage);
+    $id("stqs-preview-remove").addEventListener("click", removePreview);
+    previewModal.addEventListener("pointerdown", (e) => {
+        if (e.target === previewModal) closePreviewEditor();
+    });
+
+    dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("stqs-dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("stqs-dragover"));
+    dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("stqs-dragover");
+        const file = [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith("image/"));
+        if (file) setPreviewFromFile(file);
+        else toastr.warning("拖入的内容里没有可用图片", "预览图");
+    });
+
+    document.addEventListener("paste", onPreviewPaste);
+    document.addEventListener("keydown", onPreviewKeydown);
+    updatePreviewModal();
+    requestAnimationFrame(() => previewModal?.classList.add("stqs-visible"));
+}
+
+function closePreviewEditor() {
+    if (!previewModal) return;
+    previewModal.remove();
+    previewModal = null;
+    previewBindingId = null;
+    document.removeEventListener("paste", onPreviewPaste);
+    document.removeEventListener("keydown", onPreviewKeydown);
+}
+
+function onPreviewKeydown(e) {
+    if (e.key === "Escape") closePreviewEditor();
+}
+
+function updatePreviewModal() {
+    if (!previewModal) return;
+    const b = bindingById(previewBindingId);
+    if (!b) {
+        closePreviewEditor();
+        return;
+    }
+    $id("stqs-preview-binding").textContent = `${b.preset} → ${b.profile}`;
+    const img = $id("stqs-preview-image");
+    const placeholder = $id("stqs-preview-placeholder");
+    img.hidden = !b.preview;
+    placeholder.hidden = !!b.preview;
+    if (b.preview) img.src = b.preview;
+    else img.removeAttribute("src");
+    $id("stqs-preview-remove").disabled = !b.preview;
+}
+
+function clipboardFile(items) {
+    for (const item of items || []) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+            const file = item.getAsFile();
+            if (file) return file;
+        }
+    }
+    return null;
+}
+
+function onPreviewPaste(e) {
+    const file = clipboardFile(e.clipboardData?.items);
+    if (!file) return;
+    e.preventDefault();
+    setPreviewFromFile(file);
+}
+
+async function pasteClipboardImage() {
+    if (!navigator.clipboard?.read) {
+        toastr.info("当前浏览器不允许直接读取剪贴板，请按 Ctrl+V 粘贴截图。", "预览图", { timeOut: 3500 });
+        return;
+    }
+    try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+            const type = item.types.find((t) => t.startsWith("image/") && t !== "image/svg+xml");
+            if (type) {
+                const blob = await item.getType(type);
+                await setPreviewFromFile(new File([blob], "clipboard.png", { type }));
+                return;
+            }
+        }
+        toastr.info("剪贴板里没有图片，请先复制图片或截图。", "预览图");
+    } catch (error) {
+        console.warn("[st-chatu8-quickswitch] 读取剪贴板失败", error);
+        toastr.warning("浏览器未允许读取剪贴板，请点击预览区域后按 Ctrl+V。", "预览图", { timeOut: 3500 });
+    }
+}
+
+function setPreviewBusy(busy) {
+    if (!previewModal) return;
+    $id("stqs-preview-loading").hidden = !busy;
+    previewModal.classList.toggle("stqs-loading", busy);
+    previewModal.querySelectorAll(".stqs-preview-actions button").forEach((button) => {
+        if (button.id !== "stqs-preview-remove") button.disabled = busy;
+    });
+}
+
+async function setPreviewFromFile(file) {
+    const id = previewBindingId;
+    const b = bindingById(id);
+    if (!b) return;
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+        toastr.warning("请选择 PNG、JPG、WebP 或 GIF 图片", "预览图");
+        return;
+    }
+    if (file.size > MAX_IMAGE_FILE_SIZE) {
+        toastr.warning("图片超过 20 MB，请先缩小后再添加", "预览图");
+        return;
+    }
+    setPreviewBusy(true);
+    try {
+        const preview = await compressImage(file);
+        const current = bindingById(id);
+        if (!current) return;
+        current.preview = preview;
+        saveSettingsDebounced();
+        renderBindings();
+        if (previewBindingId === id) updatePreviewModal();
+        toastr.success("预览图已保存", "快速切换", { timeOut: 1500 });
+    } catch (error) {
+        console.warn("[st-chatu8-quickswitch] 图片处理失败", error);
+        toastr.error("图片读取或压缩失败，请换一张图片重试", "预览图");
+    } finally {
+        if (previewBindingId === id) setPreviewBusy(false);
+    }
+}
+
+function removePreview() {
+    const b = bindingById(previewBindingId);
+    if (!b || !b.preview) return;
+    b.preview = "";
+    saveSettingsDebounced();
+    renderBindings();
+    updatePreviewModal();
+}
+
+function loadImageFile(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => resolve({ img, url });
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("无法读取图片"));
+        };
+        img.src = url;
+    });
+}
+
+function drawPreview(img, maxSize, quality) {
+    const scale = Math.min(1, maxSize / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#171522";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    let result = canvas.toDataURL("image/webp", quality);
+    if (!result.startsWith("data:image/webp")) result = canvas.toDataURL("image/jpeg", quality);
+    return result;
+}
+
+async function compressImage(file) {
+    const { img, url } = await loadImageFile(file);
+    try {
+        let result = drawPreview(img, 640, 0.82);
+        if (result.length > 600_000) result = drawPreview(img, 480, 0.74);
+        if (result.length > 750_000) result = drawPreview(img, 360, 0.68);
+        return result;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+/* ---------------------------------------------------------------- 数据同步 */
 
 /** 把一个 <select> 的选项和选中项与最新设置对齐（不会打断正在展开的下拉框） */
 function fillSelect(sel, list, value) {
@@ -435,9 +900,11 @@ function buildFab() {
     fab.addEventListener("pointerdown", (e) => {
         dragging = true;
         moved = false;
-        sx = e.clientX; sy = e.clientY;
+        sx = e.clientX;
+        sy = e.clientY;
         const r = fab.getBoundingClientRect();
-        ox = r.left; oy = r.top;
+        ox = r.left;
+        oy = r.top;
         fab.setPointerCapture?.(e.pointerId);
     });
     fab.addEventListener("pointermove", (e) => {
@@ -482,7 +949,6 @@ function addMenuItem() {
     item.className = "list-group-item flex-container flexGap5 interactable";
     item.tabIndex = 0;
     item.innerHTML = '<div class="fa-solid fa-shuffle extensionsMenuExtensionButton"></div><span>NAI 快速切换</span>';
-    // 魔法棒菜单会自己收起，稍等再切换窗口
     item.addEventListener("click", () => setTimeout(toggleWindow, 50));
     menu.appendChild(item);
     return true;
@@ -496,17 +962,15 @@ jQuery(() => {
     buildFab();
     if (cfg().open) openWindow();
 
-    // 魔法棒菜单可能稍晚才出现，重试几次
     let tries = 0;
     const timer = setInterval(() => {
         if (addMenuItem() || ++tries > 30) clearInterval(timer);
     }, 500);
 
-    // 联动监视 + 悬浮窗数据同步
     setInterval(() => {
         watchPreset();
         syncWindow();
     }, 500);
 
-    console.log("[st-chatu8-quickswitch] 已加载");
+    console.log("[st-chatu8-quickswitch] v3 已加载");
 });
