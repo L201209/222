@@ -58,12 +58,8 @@ function cfg() {
                 migrated.push({ preset: c.preset, profile: c.profile });
             }
         }
-        s.bindings = migrated.length
-            ? migrated
-            : [
-                { preset: "未公开新串", profile: "v5" },
-                { preset: "江晦用", profile: "默认" },
-            ];
+        // 全新安装从空列表开始；只有旧版已有“组合”时才迁移，不注入任何示例或个人名称。
+        s.bindings = migrated;
         delete s.combos;
         changed = true;
     }
