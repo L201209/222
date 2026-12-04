@@ -1,5 +1,5 @@
 /**
- * st-chatu8 快速切换 v3
+ * st-chatu8 快速切换 v3.2
  *
  * st-chatu8（NovelAI 页面）的独立配套扩展：
  *   · 悬浮窗：随时一键切换「提示词预设」和「当前配置」
@@ -7,6 +7,8 @@
  *   · 自动联动：选中预设时，采用该预设排在最上方的绑定
  *   · 绑定排序：拖动把手调整顺序，带 FLIP 位移动画
  *   · 预览图片：每条绑定可设置预览图，支持文件、拖放和剪贴板粘贴
+ *   · 图片尺寸：三档一键切换（对应 st-chatu8 NovelAI 的「预设尺寸」）
+ *   · 两页布局：第一页=预设/配置/尺寸/额度，第二页=绑定列表
  *
  * 不修改 st-chatu8 的任何文件：只是像手动操作那样去设置它的下拉框、点它的按钮，
  * 所以它自己的逻辑（未保存修改确认、保存、提示等）照常运行。
@@ -21,6 +23,15 @@ const TARGET = "st-chatu8";
 const SEL_PRESET = "#yusheid_novelai";
 const SEL_PROFILE = "#novelai_profile_id";
 const BTN_PROFILE_LOAD = "#novelai_profile_load";
+const SEL_SIZE = "#novelai_size";
+const INPUT_WIDTH = "#novelai_width";
+const INPUT_HEIGHT = "#novelai_height";
+// 只提供三档（值必须与原插件「预设尺寸」下拉框的 option value 一致）
+const SIZE_PRESETS = [
+    { value: "832x1216", label: "竖图", ratio: "13:19", w: 832, h: 1216 },
+    { value: "1216x832", label: "横图", ratio: "19:13", w: 1216, h: 832 },
+    { value: "1024x1024", label: "方图", ratio: "1:1", w: 1024, h: 1024 },
+];
 const BTN_QUOTA_QUERY = "#novelaiCheckQuotaBtn";
 const INPUT_QUOTA_API = "#novelaiApi";
 const QUOTA_QUERY_TIMEOUT = 45_000;
@@ -30,6 +41,8 @@ const KEY_PRESETS = "yushe";
 const KEY_PRESET_CUR = "yusheid_novelai";
 const KEY_PROFILES = "novelai_profiles";
 const KEY_PROFILE_CUR = "novelai_profile_id";
+const KEY_WIDTH = "novelai_width";
+const KEY_HEIGHT = "novelai_height";
 
 const ICON_URL = new URL("./icon.svg", import.meta.url).href;
 const FAB_SIZE = 44;
@@ -49,6 +62,7 @@ function cfg() {
     s.showFab ??= true;
     s.pinned ??= true;
     s.open ??= false;
+    s.page ??= "main";
     s.fabPos ??= null;
     s.winPos ??= null;
     let changed = false;
@@ -95,6 +109,12 @@ const curProfile = () => target()[KEY_PROFILE_CUR] || "";
 const bindingById = (id) => cfg().bindings.find((b) => b.id === id);
 // 同一预设允许绑定多个配置；自动联动采用列表中排在最前面的一条。
 const bindingFor = (preset) => cfg().bindings.find((b) => b.preset === preset);
+/** 当前图片尺寸，形如 "832x1216"；优先读页面控件，其次读原插件设置。 */
+function curSize() {
+    const w = document.querySelector(INPUT_WIDTH)?.value || target()[KEY_WIDTH];
+    const h = document.querySelector(INPUT_HEIGHT)?.value || target()[KEY_HEIGHT];
+    return w && h ? `${Number(w)}x${Number(h)}` : "";
+}
 let lastPreset = null;
 
 /* ---------------------------------------------------------------- 切换（遥控原插件） */
@@ -139,6 +159,32 @@ function switchProfile(name) {
     }
     sel.value = name;
     btn.click();
+    return true;
+}
+
+/** 切换图片尺寸（等同于在「预设尺寸」下拉框里选择，原插件会同步宽高并保存） */
+function switchSize(value) {
+    if (!pluginReady()) return false;
+    const preset = SIZE_PRESETS.find((p) => p.value === value);
+    if (!preset) return false;
+    const sel = document.querySelector(SEL_SIZE);
+    if (sel && [...sel.options].some((o) => o.value === value)) {
+        sel.value = value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+        // 兜底：找不到下拉框时直接写宽高输入框
+        const w = document.querySelector(INPUT_WIDTH);
+        const h = document.querySelector(INPUT_HEIGHT);
+        if (!w || !h) {
+            toastr.error("没有找到 st-chatu8 的尺寸控件", "快速切换");
+            return false;
+        }
+        w.value = preset.w;
+        h.value = preset.h;
+        [w, h].forEach((el) => el.dispatchEvent(new Event("input", { bubbles: true })));
+    }
+    toastr.success(`图片尺寸：${preset.w}×${preset.h}`, "快速切换", { timeOut: 1300 });
+    setTimeout(syncWindow, 150);
     return true;
 }
 
@@ -358,7 +404,11 @@ function buildWindow() {
             <button type="button" class="stqs-tbtn" id="stqs-pin" title="固定：开启后点窗口外面不会关闭"><i class="fa-solid fa-thumbtack"></i></button>
             <button type="button" class="stqs-tbtn" id="stqs-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
         </div>
-        <div class="stqs-body">
+        <div class="stqs-tabs" role="tablist">
+            <button type="button" class="stqs-tab" role="tab" data-page="main"><i class="fa-solid fa-sliders"></i><span>快速切换</span></button>
+            <button type="button" class="stqs-tab" role="tab" data-page="bindings"><i class="fa-solid fa-link"></i><span>绑定列表</span><span class="stqs-count" id="stqs-count-tab">0</span></button>
+        </div>
+        <div class="stqs-body stqs-page" data-page="main">
             <div class="stqs-control-card">
                 <div class="stqs-control-block">
                     <div class="stqs-label"><i class="fa-solid fa-wand-magic-sparkles"></i> 提示词预设</div>
@@ -377,7 +427,16 @@ function buildWindow() {
                     </div>
                 </div>
             </div>
-
+            <div class="stqs-size-card">
+                <div class="stqs-label"><i class="fa-solid fa-expand"></i> 图片尺寸 <span class="stqs-size-now" id="stqs-size-now"></span></div>
+                <div class="stqs-size-seg" id="stqs-size-seg" role="group" aria-label="图片尺寸">
+                    ${SIZE_PRESETS.map((p) => `<button type="button" class="stqs-size-btn" data-size="${p.value}" title="${p.w}×${p.h}（${p.ratio}）">
+                        <span class="stqs-size-shape stqs-shape-${p.w === p.h ? "sq" : p.h > p.w ? "pt" : "ls"}"></span>
+                        <strong>${p.label}</strong>
+                        <em>${p.w}×${p.h}</em>
+                    </button>`).join("")}
+                </div>
+            </div>
             <div class="stqs-quota-card" id="stqs-quota-card" data-state="idle">
                 <div class="stqs-quota-head">
                     <div class="stqs-quota-title"><i class="fa-solid fa-gauge-high"></i> 剩余额度</div>
@@ -416,7 +475,9 @@ function buildWindow() {
                     </div>
                 </div>
             </div>
-
+        </div>
+        <div class="stqs-body stqs-page" data-page="bindings" hidden>
+            <div class="stqs-current" id="stqs-current"><i class="fa-solid fa-location-dot"></i><span id="stqs-current-text">--</span></div>
             <div class="stqs-section-title">
                 <div class="stqs-section-name"><i class="fa-solid fa-link"></i> 绑定列表 <span id="stqs-count" class="stqs-count">0</span></div>
                 <label class="stqs-auto" title="选中某个预设时，自动切换到它排在最上方的绑定配置">
@@ -453,6 +514,13 @@ function buildWindow() {
         setTimeout(syncWindow, 400);
     });
     $id("stqs-quota-query").addEventListener("click", queryQuota);
+    win.querySelectorAll(".stqs-size-btn").forEach((el) =>
+        el.addEventListener("click", () => switchSize(el.dataset.size)),
+    );
+    win.querySelectorAll(".stqs-tab").forEach((el) =>
+        el.addEventListener("click", () => setPage(el.dataset.page)),
+    );
+    setPage(cfg().page, false);
 
     win.querySelectorAll(".stqs-step").forEach((el) =>
         el.addEventListener("click", () => {
@@ -524,6 +592,23 @@ function buildWindow() {
             setWinPos(r.left, r.top);
         }
     });
+}
+
+function setPage(page, save = true) {
+    if (!win) return;
+    if (page !== "main" && page !== "bindings") page = "main";
+    win.querySelectorAll(".stqs-page").forEach((el) => {
+        el.hidden = el.dataset.page !== page;
+    });
+    win.querySelectorAll(".stqs-tab").forEach((el) => {
+        const on = el.dataset.page === page;
+        el.classList.toggle("stqs-tab-on", on);
+        el.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    cfg().page = page;
+    if (save) saveSettingsDebounced();
+    if (page === "bindings") renderBindings();
+    syncWindow();
 }
 
 function quotaPercentDisplay(percent) {
@@ -652,6 +737,8 @@ function renderBindings() {
     const list = cfg().bindings;
     const count = $id("stqs-count");
     if (count) count.textContent = String(list.length);
+    const tabCount = $id("stqs-count-tab");
+    if (tabCount) tabCount.textContent = String(list.length);
 
     if (!list.length) {
         const empty = document.createElement("div");
@@ -1162,6 +1249,15 @@ function syncWindow() {
     if (!win || !isOpen()) return;
     fillSelect($id("stqs-preset"), listPresets(), curPreset());
     fillSelect($id("stqs-profile"), listProfiles(), curProfile());
+    const size = curSize();
+    win.querySelectorAll(".stqs-size-btn").forEach((el) => el.classList.toggle("stqs-size-on", el.dataset.size === size));
+    const sizeNow = $id("stqs-size-now");
+    if (sizeNow) {
+        const known = SIZE_PRESETS.some((p) => p.value === size);
+        sizeNow.textContent = size ? (known ? "" : `当前 ${size.replace("x", "×")}（非三档）`) : "未读取到";
+    }
+    const cur = $id("stqs-current-text");
+    if (cur) cur.textContent = `${curPreset() || "--"} → ${curProfile() || "--"}`;
     markActive();
 }
 

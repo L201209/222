@@ -347,7 +347,7 @@
     display: flex;
     flex-direction: column;
     gap: 7px;
-    max-height: min(340px, 40vh);
+    max-height: min(400px, 48vh);
     padding: 2px 4px 2px 2px;
     overflow-y: auto;
     overflow-x: hidden;
@@ -700,3 +700,111 @@ body.stqs-drag-active { cursor: grabbing !important; user-select: none !importan
     #stqs-win *,
     #stqs-preview-modal * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- v3.2：两页布局 ---------- */
+.stqs-tabs {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 10px 14px 0;
+    padding: 3px;
+    border: 1px solid var(--stqs-border);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, .03);
+}
+.stqs-tab {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 8px !important;
+    color: var(--stqs-muted) !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    transition: color .15s ease, background .15s ease;
+}
+.stqs-tab:hover { color: var(--stqs-text) !important; }
+.stqs-tab.stqs-tab-on {
+    color: var(--stqs-text) !important;
+    background: linear-gradient(135deg, rgba(167, 139, 250, .26), rgba(240, 166, 216, .14)) !important;
+    box-shadow: 0 0 0 1px rgba(167, 139, 250, .3) inset;
+}
+.stqs-tab i { color: var(--stqs-accent); font-size: 11px; }
+.stqs-tab .stqs-count { padding: 0 5px; font-size: 9px; }
+
+.stqs-page { flex: 1 1 auto; }
+.stqs-page[data-page="bindings"] .stqs-section-title { margin-top: 12px; }
+
+/* 第一页：尺寸三档 */
+.stqs-size-card {
+    margin-top: 11px;
+    padding: 11px 12px 12px;
+    border: 1px solid var(--stqs-border);
+    border-radius: 13px;
+    background: rgba(255, 255, 255, .028);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .025) inset;
+}
+.stqs-size-card .stqs-label { margin-bottom: 8px; }
+.stqs-size-now { margin-left: auto; color: #f0bd73; font-size: 10px; font-weight: 500; }
+.stqs-size-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.stqs-size-btn {
+    min-width: 0;
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 4px 7px !important;
+    border: 1px solid var(--stqs-border) !important;
+    border-radius: 10px !important;
+    color: var(--stqs-muted) !important;
+    background: var(--stqs-panel-2) !important;
+    transition: border-color .15s ease, background .15s ease, color .15s ease, transform .12s ease;
+}
+.stqs-size-btn:hover { border-color: rgba(167, 139, 250, .4) !important; color: var(--stqs-text) !important; }
+.stqs-size-btn:active { transform: scale(.96); }
+.stqs-size-btn strong { font-size: 12px; font-weight: 650; color: inherit; }
+.stqs-size-btn em { font-size: 9px; font-style: normal; color: var(--stqs-faint); letter-spacing: .02em; }
+.stqs-size-shape {
+    display: block;
+    margin-bottom: 3px;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+    opacity: .85;
+}
+.stqs-shape-pt { width: 14px; height: 20px; }
+.stqs-shape-ls { width: 20px; height: 14px; }
+.stqs-shape-sq { width: 17px; height: 17px; }
+.stqs-size-btn.stqs-size-on {
+    color: var(--stqs-text) !important;
+    border-color: rgba(128, 225, 191, .5) !important;
+    background: linear-gradient(145deg, rgba(128, 225, 191, .14), rgba(167, 139, 250, .08)) !important;
+    box-shadow: 0 0 10px rgba(128, 225, 191, .1);
+}
+.stqs-size-btn.stqs-size-on .stqs-size-shape { color: var(--stqs-active); opacity: 1; }
+.stqs-size-btn.stqs-size-on em { color: var(--stqs-muted); }
+
+/* 第二页：当前组合提示 */
+.stqs-current {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--stqs-border);
+    border-radius: 10px;
+    color: var(--stqs-muted);
+    background: rgba(255, 255, 255, .028);
+    font-size: 11px;
+}
+.stqs-current i { flex: 0 0 auto; color: var(--stqs-active); }
+.stqs-current span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--stqs-text); }
+
+/* 额度卡紧凑化，保证第一页放得下 */
+.stqs-page[data-page="main"] .stqs-quota-card { padding: 10px 12px; }
+.stqs-page[data-page="main"] .stqs-quota-message { margin-top: 8px; padding: 8px 10px; }
+.stqs-page[data-page="main"] .stqs-quota-result { margin-top: 8px; }
+.stqs-page[data-page="main"] .stqs-quota-meta { margin-bottom: 6px; }
+.stqs-page[data-page="main"] .stqs-quota-progress { margin: 5px 0 4px; }
+.stqs-page[data-page="main"] .stqs-quota-anlas { margin-top: 6px; padding-top: 7px; }
