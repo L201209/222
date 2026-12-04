@@ -808,3 +808,27 @@ body.stqs-drag-active { cursor: grabbing !important; user-select: none !importan
 .stqs-page[data-page="main"] .stqs-quota-meta { margin-bottom: 6px; }
 .stqs-page[data-page="main"] .stqs-quota-progress { margin: 5px 0 4px; }
 .stqs-page[data-page="main"] .stqs-quota-anlas { margin-top: 6px; padding-top: 7px; }
+
+/* ---------- v3.2.1：第一页=绑定列表+尺寸+额度；第二页=手动选择与保存 ---------- */
+.stqs-page[data-page="main"] .stqs-section-title { margin-top: 0; }
+.stqs-page[data-page="main"] .stqs-list { max-height: min(210px, 28vh); }
+.stqs-page[data-page="main"] .stqs-list-note { margin-bottom: 7px; }
+.stqs-page[data-page="main"] .stqs-size-card { margin-top: 10px; }
+.stqs-page[data-page="manual"] .stqs-current { margin-top: 11px; }
+.stqs-page[data-page="manual"] .stqs-save { margin-top: 10px; }
+
+/* 防止酒馆主题把复选框/标签文字放大 */
+#stqs-win .stqs-auto,
+#stqs-win .stqs-auto span,
+#stqs-win .stqs-foot,
+#stqs-win .stqs-foot span { font-size: 11px !important; line-height: 1.4 !important; }
+#stqs-win .stqs-foot-hint { font-size: 10px !important; }
+#stqs-win .stqs-auto input[type="checkbox"],
+#stqs-win .stqs-foot input[type="checkbox"] {
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 14px !important;
+    flex: 0 0 auto;
+    margin: 0 !important;
+    transform: none !important;
+}

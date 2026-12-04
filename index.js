@@ -405,28 +405,18 @@ function buildWindow() {
             <button type="button" class="stqs-tbtn" id="stqs-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="stqs-tabs" role="tablist">
-            <button type="button" class="stqs-tab" role="tab" data-page="main"><i class="fa-solid fa-sliders"></i><span>快速切换</span></button>
-            <button type="button" class="stqs-tab" role="tab" data-page="bindings"><i class="fa-solid fa-link"></i><span>绑定列表</span><span class="stqs-count" id="stqs-count-tab">0</span></button>
+            <button type="button" class="stqs-tab" role="tab" data-page="main"><i class="fa-solid fa-bolt"></i><span>快速切换</span></button>
+            <button type="button" class="stqs-tab" role="tab" data-page="manual"><i class="fa-solid fa-sliders"></i><span>预设与保存</span></button>
         </div>
         <div class="stqs-body stqs-page" data-page="main">
-            <div class="stqs-control-card">
-                <div class="stqs-control-block">
-                    <div class="stqs-label"><i class="fa-solid fa-wand-magic-sparkles"></i> 提示词预设</div>
-                    <div class="stqs-row">
-                        <button type="button" class="stqs-step" data-kind="preset" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
-                        <select id="stqs-preset" class="text_pole"></select>
-                        <button type="button" class="stqs-step" data-kind="preset" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
-                    </div>
-                </div>
-                <div class="stqs-control-block">
-                    <div class="stqs-label"><i class="fa-solid fa-sliders"></i> 当前配置</div>
-                    <div class="stqs-row">
-                        <button type="button" class="stqs-step" data-kind="profile" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
-                        <select id="stqs-profile" class="text_pole"></select>
-                        <button type="button" class="stqs-step" data-kind="profile" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
-                    </div>
-                </div>
+            <div class="stqs-section-title">
+                <div class="stqs-section-name"><i class="fa-solid fa-link"></i> 绑定列表 <span id="stqs-count" class="stqs-count">0</span></div>
+                <label class="stqs-auto" title="选中某个预设时，自动切换到它排在最上方的绑定配置">
+                    <input type="checkbox" id="stqs-autolink"><span>自动联动</span>
+                </label>
             </div>
+            <div class="stqs-list-note"><i class="fa-solid fa-grip-vertical"></i> 拖动排序；同一预设有多条时，自动联动使用最上方绑定</div>
+            <div class="stqs-list" id="stqs-list"></div>
             <div class="stqs-size-card">
                 <div class="stqs-label"><i class="fa-solid fa-expand"></i> 图片尺寸 <span class="stqs-size-now" id="stqs-size-now"></span></div>
                 <div class="stqs-size-seg" id="stqs-size-seg" role="group" aria-label="图片尺寸">
@@ -476,16 +466,27 @@ function buildWindow() {
                 </div>
             </div>
         </div>
-        <div class="stqs-body stqs-page" data-page="bindings" hidden>
-            <div class="stqs-current" id="stqs-current"><i class="fa-solid fa-location-dot"></i><span id="stqs-current-text">--</span></div>
-            <div class="stqs-section-title">
-                <div class="stqs-section-name"><i class="fa-solid fa-link"></i> 绑定列表 <span id="stqs-count" class="stqs-count">0</span></div>
-                <label class="stqs-auto" title="选中某个预设时，自动切换到它排在最上方的绑定配置">
-                    <input type="checkbox" id="stqs-autolink"><span>自动联动</span>
-                </label>
+        <div class="stqs-body stqs-page" data-page="manual" hidden>
+            <div class="stqs-control-card">
+                <div class="stqs-control-block">
+                    <div class="stqs-label"><i class="fa-solid fa-wand-magic-sparkles"></i> 提示词预设</div>
+                    <div class="stqs-row">
+                        <button type="button" class="stqs-step" data-kind="preset" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
+                        <select id="stqs-preset" class="text_pole"></select>
+                        <button type="button" class="stqs-step" data-kind="preset" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
+                    </div>
+                </div>
+                <div class="stqs-control-block">
+                    <div class="stqs-label"><i class="fa-solid fa-sliders"></i> 当前配置</div>
+                    <div class="stqs-row">
+                        <button type="button" class="stqs-step" data-kind="profile" data-dir="-1" title="上一个"><i class="fa-solid fa-chevron-left"></i></button>
+                        <select id="stqs-profile" class="text_pole"></select>
+                        <button type="button" class="stqs-step" data-kind="profile" data-dir="1" title="下一个"><i class="fa-solid fa-chevron-right"></i></button>
+                    </div>
+                </div>
             </div>
-            <div class="stqs-list-note"><i class="fa-solid fa-grip-vertical"></i> 拖动排序；同一预设有多条时，自动联动使用最上方绑定</div>
-            <div class="stqs-list" id="stqs-list"></div>
+
+            <div class="stqs-current stqs-current-gap" id="stqs-current"><i class="fa-solid fa-location-dot"></i><span id="stqs-current-text">--</span></div>
             <button type="button" id="stqs-save" class="stqs-save">
                 <i class="fa-solid fa-plus"></i><span>保存当前「预设 → 配置」</span>
             </button>
@@ -596,7 +597,7 @@ function buildWindow() {
 
 function setPage(page, save = true) {
     if (!win) return;
-    if (page !== "main" && page !== "bindings") page = "main";
+    if (page !== "main" && page !== "manual") page = "main";
     win.querySelectorAll(".stqs-page").forEach((el) => {
         el.hidden = el.dataset.page !== page;
     });
@@ -607,7 +608,6 @@ function setPage(page, save = true) {
     });
     cfg().page = page;
     if (save) saveSettingsDebounced();
-    if (page === "bindings") renderBindings();
     syncWindow();
 }
 
@@ -737,8 +737,6 @@ function renderBindings() {
     const list = cfg().bindings;
     const count = $id("stqs-count");
     if (count) count.textContent = String(list.length);
-    const tabCount = $id("stqs-count-tab");
-    if (tabCount) tabCount.textContent = String(list.length);
 
     if (!list.length) {
         const empty = document.createElement("div");
